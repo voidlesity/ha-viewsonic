@@ -1,59 +1,100 @@
 """Switch entities for ViewSonic commercial displays."""
 
-from homeassistant.components.switch import SwitchEntity  # type: ignore
-from homeassistant.const import STATE_OFF, STATE_ON  # type: ignore
-from homeassistant.helpers.entity import EntityCategory  # type: ignore
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.switch import (  # type: ignore
+    SwitchEntity,
+    SwitchEntityDescription,
+)
+from homeassistant.const import STATE_OFF, STATE_ON, EntityCategory  # type: ignore
+from homeassistant.core import HomeAssistant  # type: ignore
+from homeassistant.helpers.entity_platform import AddEntitiesCallback  # type: ignore
 from homeassistant.helpers.restore_state import RestoreEntity  # type: ignore
 
-from .const import DOMAIN
-from .display import ViewSonicDisplayEntity
+from . import lfd
+from .coordinator import ViewSonicConfigEntry
+from .entity import DisplayEntity
 
-# key, name, set command, icon, entity category
+
+@dataclass(frozen=True, kw_only=True)
+class DisplaySwitchDescription(SwitchEntityDescription):
+    # Set command; the state is polled as the setting with the same key
+    command: str
+
+
 SWITCHES = [
-    ("backlight", "Backlight", "(", "mdi:lightbulb-on-outline", None),
-    ("freeze", "Freeze picture", "*", "mdi:snowflake", None),
-    ("power_lock", "Lock power", "4", "mdi:power-plug-off", EntityCategory.CONFIG),
-    (
-        "button_lock",
-        "Lock buttons",
-        "8",
-        "mdi:gesture-tap-button",
-        EntityCategory.CONFIG,
+    DisplaySwitchDescription(
+        key="backlight", name="Backlight", command="(", icon="mdi:lightbulb-on-outline"
     ),
-    ("menu_lock", "Lock menu", ">", "mdi:menu", EntityCategory.CONFIG),
+    DisplaySwitchDescription(
+        key="freeze", name="Freeze picture", command="*", icon="mdi:snowflake"
+    ),
+    DisplaySwitchDescription(
+        key="power_lock",
+        name="Lock power",
+        command="4",
+        icon="mdi:power-plug-off",
+        entity_category=EntityCategory.CONFIG,
+    ),
+    DisplaySwitchDescription(
+        key="button_lock",
+        name="Lock buttons",
+        command="8",
+        icon="mdi:gesture-tap-button",
+        entity_category=EntityCategory.CONFIG,
+    ),
+    DisplaySwitchDescription(
+        key="menu_lock",
+        name="Lock menu",
+        command=">",
+        icon="mdi:menu",
+        entity_category=EntityCategory.CONFIG,
+    ),
 ]
 
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    coordinator = hass.data[DOMAIN][config_entry.entry_id]["coordinator"]
-    async_add_entities(DisplaySwitch(coordinator, *switch) for switch in SWITCHES)
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ViewSonicConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    async_add_entities(
+        DisplaySwitch(entry.runtime_data, description) for description in SWITCHES
+    )
 
 
-class DisplaySwitch(ViewSonicDisplayEntity, SwitchEntity, RestoreEntity):
-    def __init__(self, coordinator, key, name, command, icon, category):
-        super().__init__(coordinator, key, name)
-        self._key = key
-        self._command = command
-        self._attr_icon = icon
-        self._attr_entity_category = category
+class DisplaySwitch(DisplayEntity, SwitchEntity, RestoreEntity):
+    entity_description: DisplaySwitchDescription
+
+    def __init__(self, coordinator, description: DisplaySwitchDescription) -> None:
+        super().__init__(coordinator, description)
         # Shown until the display reports a value
-        self._restored_is_on = None
+        self._restored_is_on: bool | None = None
 
-    async def async_added_to_hass(self):
+    async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
         if last and last.state in (STATE_ON, STATE_OFF):
             self._restored_is_on = last.state == STATE_ON
 
     @property
-    def is_on(self):
-        value = self.settings.get(self._key)
+    def is_on(self) -> bool | None:
+        value = self.settings.get(self.entity_description.key)
         if value is None:
             return self._restored_is_on
-        return value == "001"
+        return value == lfd.ON
 
-    async def async_turn_on(self, **kwargs):
-        await self.coordinator.async_set_setting(self._key, self._command, "001")
+    async def _async_set(self, on: bool) -> None:
+        description = self.entity_description
+        await self.coordinator.async_set_setting(
+            description.key, description.command, lfd.ON if on else lfd.OFF
+        )
 
-    async def async_turn_off(self, **kwargs):
-        await self.coordinator.async_set_setting(self._key, self._command, "000")
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self._async_set(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self._async_set(False)

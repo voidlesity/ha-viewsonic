@@ -1,70 +1,58 @@
+"""Binary sensors (connection, signal) for ViewSonic devices."""
+
+from __future__ import annotations
+
 from homeassistant.components.binary_sensor import (  # type: ignore
     BinarySensorDeviceClass,
     BinarySensorEntity,
+    BinarySensorEntityDescription,
 )
-from homeassistant.helpers.entity import EntityCategory  # type: ignore
+from homeassistant.const import EntityCategory  # type: ignore
+from homeassistant.core import HomeAssistant  # type: ignore
+from homeassistant.helpers.entity_platform import AddEntitiesCallback  # type: ignore
 
-from .const import DOMAIN
-from .display import ViewSonicDisplayEntity
+from .coordinator import DisplayCoordinator, ViewSonicConfigEntry
+from .entity import DisplayEntity, ViewSonicEntity
 
+CONNECTION = BinarySensorEntityDescription(
+    key="connection",
+    name="Connection",
+    device_class=BinarySensorDeviceClass.CONNECTIVITY,
+    entity_category=EntityCategory.DIAGNOSTIC,
+)
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    """Set up the binary sensor based on the media player state."""
-    coordinator = hass.data[DOMAIN][config_entry.entry_id].get("coordinator")
-    if coordinator is not None:
-        async_add_entities(
-            [
-                DisplayConnectionSensor(coordinator, "connection", "Connection"),
-                DisplaySignalSensor(coordinator, "signal", "Signal detected"),
-            ]
-        )
-        return
-
-    projector = hass.data[DOMAIN][config_entry.entry_id]["projector"]
-    connection = ProjectorConnectionSensor(projector)
-    hass.data[DOMAIN][config_entry.entry_id]["connection"] = connection
-    async_add_entities([connection], True)
+SIGNAL = BinarySensorEntityDescription(
+    key="signal",
+    name="Signal detected",
+    icon="mdi:video-input-hdmi",
+)
 
 
-class ProjectorConnectionSensor(BinarySensorEntity):
-    """Binary sensor to indicate projector connection status."""
-
-    def __init__(self, projector):
-        """Initialize the sensor."""
-        self._projector = projector
-        self._attr_name = f"{projector.name} Connection"
-        self._attr_device_class = "connectivity"  # Shows a network connection icon
-        self._attr_unique_id = f"{projector.unique_id}_connection"
-        self._attr_is_on = None
-
-    @property
-    def is_on(self):
-        """Return True if the projector is connected."""
-        return self._attr_is_on
-
-    async def async_update(self):
-        """Manually update the connection status from the projector."""
-        self._attr_is_on = self._projector.is_connected
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ViewSonicConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    coordinator = entry.runtime_data
+    entities: list[BinarySensorEntity] = [ConnectionSensor(coordinator, CONNECTION)]
+    if isinstance(coordinator, DisplayCoordinator):
+        entities.append(SignalSensor(coordinator, SIGNAL))
+    async_add_entities(entities)
 
 
-class DisplayConnectionSensor(ViewSonicDisplayEntity, BinarySensorEntity):
-    """Whether the display's control port is reachable (it is closed in standby)."""
-
-    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
+class ConnectionSensor(ViewSonicEntity, BinarySensorEntity):
+    """Whether the device's control port is reachable (often closed in standby)."""
 
     @property
-    def is_on(self):
+    def is_on(self) -> bool:
         return self.coordinator.data["reachable"]
 
 
-class DisplaySignalSensor(ViewSonicDisplayEntity, BinarySensorEntity):
-    """Whether the current input has a video signal."""
-
-    _attr_icon = "mdi:video-input-hdmi"
+class SignalSensor(DisplayEntity, BinarySensorEntity):
+    """Whether the current input of a display has a video signal."""
 
     @property
-    def is_on(self):
+    def is_on(self) -> bool | None:
         if not self.coordinator.is_on:
             return False
         return self.coordinator.data["signal"]

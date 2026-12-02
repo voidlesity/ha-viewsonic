@@ -1,65 +1,74 @@
 """Diagnostic sensors for ViewSonic commercial displays."""
 
+from __future__ import annotations
+
 from homeassistant.components.sensor import (  # type: ignore
     RestoreSensor,
     SensorDeviceClass,
+    SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfTemperature, UnitOfTime  # type: ignore
-from homeassistant.helpers.entity import EntityCategory  # type: ignore
+from homeassistant.const import (  # type: ignore
+    EntityCategory,
+    UnitOfTemperature,
+    UnitOfTime,
+)
+from homeassistant.core import HomeAssistant  # type: ignore
+from homeassistant.helpers.entity_platform import AddEntitiesCallback  # type: ignore
 
-from .const import DOMAIN
-from .display import ViewSonicDisplayEntity
+from .coordinator import ViewSonicConfigEntry
+from .entity import DisplayEntity
+
+# The state is polled as the setting with the same key
+SENSORS = [
+    SensorEntityDescription(
+        key="temperature",
+        name="Temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    SensorEntityDescription(
+        key="operating_hours",
+        name="Operating hours",
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        icon="mdi:timer-outline",
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+]
 
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    coordinator = hass.data[DOMAIN][config_entry.entry_id]["coordinator"]
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ViewSonicConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
     async_add_entities(
-        [
-            DisplayTemperatureSensor(coordinator, "temperature", "Temperature"),
-            DisplayOperatingHoursSensor(
-                coordinator, "operating_hours", "Operating hours"
-            ),
-        ]
+        DisplaySensor(entry.runtime_data, description) for description in SENSORS
     )
 
 
-def _to_int(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-class DisplaySettingSensor(ViewSonicDisplayEntity, RestoreSensor):
+class DisplaySensor(DisplayEntity, RestoreSensor):
     """A polled value; the last known value is kept while the display is off."""
 
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
-
-    def __init__(self, coordinator, key, name):
-        super().__init__(coordinator, key, name)
-        self._key = key
+    def __init__(self, coordinator, description: SensorEntityDescription) -> None:
+        super().__init__(coordinator, description)
         self._restored_value = None
 
-    async def async_added_to_hass(self):
+    async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         if last := await self.async_get_last_sensor_data():
             self._restored_value = last.native_value
 
     @property
     def native_value(self):
-        value = _to_int(self.settings.get(self._key))
-        return self._restored_value if value is None else value
-
-
-class DisplayTemperatureSensor(DisplaySettingSensor):
-    _attr_device_class = SensorDeviceClass.TEMPERATURE
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
-
-
-class DisplayOperatingHoursSensor(DisplaySettingSensor):
-    _attr_device_class = SensorDeviceClass.DURATION
-    _attr_state_class = SensorStateClass.TOTAL_INCREASING
-    _attr_native_unit_of_measurement = UnitOfTime.HOURS
-    _attr_icon = "mdi:timer-outline"
+        value = self.settings.get(self.entity_description.key)
+        if value is not None:
+            try:
+                return int(value)
+            except ValueError:
+                pass
+        return self._restored_value

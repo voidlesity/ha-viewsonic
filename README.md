@@ -24,12 +24,12 @@ Home Assistant needs a working network connection to the device.
 
 ### Projectors
 
-For full functionality, enable `Standby LAN Control` found in `ADVANCED` → `LAN Control Settings` or a similar menu location.
+For full functionality, enable `Standby LAN Control` found in `ADVANCED` → `LAN Control Settings` or a similar menu location. Without it the projector can't be turned on from Home Assistant, as it closes its control port in standby.
 
 Entities:
 
-- `media_player`: power, volume, mute and source
-- `binary_sensor`: connection status
+- `media_player`: power, volume set/step (the projector uses a 0-20 scale), mute and source
+- `binary_sensor`: connection (whether the projector's control port is reachable)
 
 ### Commercial displays
 
@@ -43,7 +43,7 @@ Entities are grouped by the cards on the device page. While the display is off t
 
 | Card          | Entities                                                                                                                                                                                                        |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Controls      | Media player (power, volume set/step, mute, source), Backlight, Freeze picture, Remote up/down/left/right/OK/input/menu/exit                                                                                    |
+| Controls      | Media player (power, volume set/step, mute, source), Remote, Backlight, Freeze picture, Remote up/down/left/right/OK/input/menu/exit buttons                                                                    |
 | Sensors       | Signal detected                                                                                                                                                                                                 |
 | Configuration | **Audio** bass\*, treble\*, balance\* · **Lock** buttons, menu, power · **Picture** backlight, brightness, color, color mode\*, contrast, size\*, tint · **System** clock sync, menu language\*, remote control |
 | Diagnostic    | Connection, Temperature, Operating hours                                                                                                                                                                        |
@@ -51,6 +51,31 @@ Entities are grouped by the cards on the device page. While the display is off t
 \* The display accepts these settings but cannot report them back. Home Assistant shows the last value it set (restored across restarts), so changes made with the remote or on-screen menu are not reflected.
 
 Not supported by the display over LAN: sharpness (read-only, not exposed), surround sound, PIP, video wall/tiling.
+
+#### Remote
+
+The `remote` entity sends keys like the display's own remote control, which makes it usable with remote cards and dashboards:
+
+```yaml
+action: remote.send_command
+target:
+  entity_id: remote.living_room_tv_remote
+data:
+  command: [menu, down, enter]
+  num_repeats: 1
+  delay_secs: 0.4
+```
+
+| Command                                     | Action                                       |
+| ------------------------------------------- | -------------------------------------------- |
+| `up`, `down`, `left`, `right`               | Navigation keys                              |
+| `enter` (`ok`, `select`)                    | Enter / OK                                   |
+| `menu`, `exit` (`back`), `input` (`source`) | Menu, exit and input keys                    |
+| `0` - `9`                                   | Number keys                                  |
+| `volume_up`, `volume_down`, `mute`          | Volume step and mute toggle                  |
+| `power`                                     | Power toggle (`remote.turn_on/off` work too) |
+
+Commands are case-insensitive and Android TV style names such as `DPAD_UP` or `DPAD_CENTER` are accepted as well. Like everything else, keys only work while the display is on.
 
 ## Installation
 
@@ -71,6 +96,19 @@ Host, model and the traffic setting can be changed later via `Configure` on the 
 ## Contributing
 
 Issues and pull requests are welcome via [Gitlab](https://git.voidlesity.dev/ha/viewsonic/issues).
+
+### Project structure
+
+| File                                       | Purpose                                                                             |
+| ------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `projector.py`, `lfd.py`                   | Async protocol clients for projectors and displays (no Home Assistant dependencies) |
+| `coordinator.py`                           | One coordinator per device: owns the connection, polls, and sends commands          |
+| `entity.py`                                | Base entities; unique IDs are `viewsonic_<host>_<key>`                              |
+| `media_player.py`, `binary_sensor.py`      | Entities shared by projectors and displays                                          |
+| `number.py`, `select.py`, `switch.py`, ... | Display-only entities, each defined by a list of entity descriptions                |
+| `const.py`                                 | Models, config keys and polling intervals                                           |
+
+To add a display setting, add an entity description to the matching platform; settings that can be read back also need an entry in `DISPLAY_POLLED_SETTINGS` in `coordinator.py`.
 
 ## License
 

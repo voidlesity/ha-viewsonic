@@ -1,75 +1,121 @@
 """Number entities (picture and audio levels) for ViewSonic commercial displays."""
 
-from homeassistant.components.number import NumberMode, RestoreNumber  # type: ignore
-from homeassistant.helpers.entity import EntityCategory  # type: ignore
+from __future__ import annotations
 
-from .const import DOMAIN
-from .display import ViewSonicDisplayEntity
+from dataclasses import dataclass
 
-# key, name, set command, set command type, icon, can be read back from the display
+from homeassistant.components.number import (  # type: ignore
+    NumberEntityDescription,
+    NumberMode,
+    RestoreNumber,
+)
+from homeassistant.const import EntityCategory  # type: ignore
+from homeassistant.core import HomeAssistant  # type: ignore
+from homeassistant.helpers.entity_platform import AddEntitiesCallback  # type: ignore
+
+from .coordinator import ViewSonicConfigEntry
+from .entity import DisplayEntity
+
+
+@dataclass(frozen=True, kw_only=True)
+class DisplayNumberDescription(NumberEntityDescription):
+    command: str
+    cmd_type: str = "s"
+    # Whether the display can report the value (polled as the setting with the same key)
+    readable: bool = True
+    native_min_value: float = 0
+    native_max_value: float = 100
+    native_step: float = 1
+    mode: NumberMode = NumberMode.SLIDER
+    entity_category: EntityCategory | None = EntityCategory.CONFIG
+
+
 NUMBERS = [
-    ("brightness", "Picture brightness", "$", "s", "mdi:brightness-6", True),
-    ("contrast", "Picture contrast", "#", "s", "mdi:contrast-box", True),
-    ("color", "Picture color", "&", "s", "mdi:palette", True),
-    ("tint", "Picture tint", "'", "s", "mdi:format-color-fill", True),
-    (
-        "backlight_level",
-        "Picture backlight",
-        "B",
-        "A",
-        "mdi:television-ambient-light",
-        True,
+    DisplayNumberDescription(
+        key="brightness",
+        name="Picture brightness",
+        command="$",
+        icon="mdi:brightness-6",
     ),
-    ("bass", "Audio bass", ".", "s", "mdi:speaker", False),
-    ("treble", "Audio treble", "/", "s", "mdi:music-clef-treble", False),
-    ("balance", "Audio balance", "0", "s", "mdi:scale-balance", False),
+    DisplayNumberDescription(
+        key="contrast", name="Picture contrast", command="#", icon="mdi:contrast-box"
+    ),
+    DisplayNumberDescription(
+        key="color", name="Picture color", command="&", icon="mdi:palette"
+    ),
+    DisplayNumberDescription(
+        key="tint", name="Picture tint", command="'", icon="mdi:format-color-fill"
+    ),
+    DisplayNumberDescription(
+        key="backlight_level",
+        name="Picture backlight",
+        command="B",
+        cmd_type="A",
+        icon="mdi:television-ambient-light",
+    ),
+    DisplayNumberDescription(
+        key="bass", name="Audio bass", command=".", icon="mdi:speaker", readable=False
+    ),
+    DisplayNumberDescription(
+        key="treble",
+        name="Audio treble",
+        command="/",
+        icon="mdi:music-clef-treble",
+        readable=False,
+    ),
+    DisplayNumberDescription(
+        key="balance",
+        name="Audio balance",
+        command="0",
+        icon="mdi:scale-balance",
+        readable=False,
+    ),
 ]
 
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    coordinator = hass.data[DOMAIN][config_entry.entry_id]["coordinator"]
-    async_add_entities(DisplayNumber(coordinator, *number) for number in NUMBERS)
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ViewSonicConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    async_add_entities(
+        DisplayNumber(entry.runtime_data, description) for description in NUMBERS
+    )
 
 
-class DisplayNumber(ViewSonicDisplayEntity, RestoreNumber):
-    _attr_native_min_value = 0
-    _attr_native_max_value = 100
-    _attr_native_step = 1
-    _attr_mode = NumberMode.SLIDER
-    _attr_entity_category = EntityCategory.CONFIG
+class DisplayNumber(DisplayEntity, RestoreNumber):
+    entity_description: DisplayNumberDescription
 
-    def __init__(self, coordinator, key, name, command, cmd_type, icon, readable):
-        super().__init__(coordinator, key, name)
-        self._key = key
-        self._command = command
-        self._cmd_type = cmd_type
-        self._readable = readable
-        self._attr_icon = icon
-        # The display can't report this value, so the last value set is shown
-        self._attr_assumed_state = not readable
+    def __init__(self, coordinator, description: DisplayNumberDescription) -> None:
+        super().__init__(coordinator, description)
+        # Values the display can't report are shown as last set
+        self._attr_assumed_state = not description.readable
         # Shown until the display reports a value
-        self._last_value = None
+        self._last_value: float | None = None
 
-    async def async_added_to_hass(self):
+    async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         if last := await self.async_get_last_number_data():
             self._last_value = last.native_value
 
     @property
-    def native_value(self):
-        if self._readable:
-            value = self.settings.get(self._key)
+    def native_value(self) -> float | None:
+        if self.entity_description.readable:
+            value = self.settings.get(self.entity_description.key)
             if value and value.isdigit():
                 return int(value)
         return self._last_value
 
-    async def async_set_native_value(self, value: float):
-        value = f"{int(value):03d}"
-        if self._readable:
+    async def async_set_native_value(self, value: float) -> None:
+        description = self.entity_description
+        raw = f"{int(value):03d}"
+        if description.readable:
             await self.coordinator.async_set_setting(
-                self._key, self._command, value, self._cmd_type
+                description.key, description.command, raw, description.cmd_type
             )
         else:
-            await self.coordinator.async_send(self._command, value, self._cmd_type)
+            await self.coordinator.async_send(
+                description.command, raw, description.cmd_type
+            )
             self._last_value = int(value)
             self.async_write_ha_state()
